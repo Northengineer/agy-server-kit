@@ -1,7 +1,21 @@
 # Portable 24/7 Home Automation Server Setup (AGY + OpenSSH + Tailscale + Python/Git)
-$ErrorActionPreference = "Continue"
+# Supports both local execution (Setup-Server.bat) and one-line remote execution:
+#   irm https://raw.githubusercontent.com/Northengineer/agy-server-kit/main/Setup-Server.ps1 | iex
+param(
+    [string]$GitHubUser = $(if ($env:AGY_GITHUB_USER) { $env:AGY_GITHUB_USER } else { "Northengineer" })
+)
 
-$AuthorizedKeysFile = Join-Path $PSScriptRoot "authorized_keys.txt"
+$ErrorActionPreference = "Continue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+# Verify Administrator privileges (required when invoked directly via irm | iex)
+$currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Error "This script requires Administrator privileges. Please open Terminal / PowerShell as Administrator and run again."
+    return
+}
+
+$AuthorizedKeysFile = if ($PSScriptRoot) { Join-Path $PSScriptRoot "authorized_keys.txt" } else { $null }
 $WorkDir = "C:\ServerTasks"
 
 function Write-Step($msg) {
@@ -71,19 +85,37 @@ if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction Silentl
 }
 Write-Host "OpenSSH Server is running on port 22." -ForegroundColor Green
 
-# 4. Add Controller SSH Public Keys from authorized_keys.txt (both admin and user locations)
+# 4. Add Controller SSH Public Keys (local authorized_keys.txt first, fallback to GitHub .keys)
 Write-Step "4/8 Configuring passwordless SSH keys..."
 $authorizedKeys = @()
-if (Test-Path $AuthorizedKeysFile) {
+$keySource = ""
+if ($AuthorizedKeysFile -and (Test-Path $AuthorizedKeysFile)) {
     $authorizedKeys = @(
         Get-Content $AuthorizedKeysFile -Encoding UTF8 -ErrorAction SilentlyContinue |
         ForEach-Object { $_.Trim() } |
         Where-Object { $_ -and -not $_.StartsWith("#") }
     )
+    if ($authorizedKeys.Count -gt 0) { $keySource = "authorized_keys.txt" }
+}
+
+if ($authorizedKeys.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($GitHubUser)) {
+    $ghKeysUrl = "https://github.com/$GitHubUser.keys"
+    Write-Host "Local authorized_keys.txt not found; fetching public keys from $ghKeysUrl ..."
+    try {
+        $rawKeys = Invoke-RestMethod -Uri $ghKeysUrl -UseBasicParsing -ErrorAction Stop
+        $authorizedKeys = @(
+            ($rawKeys -split "`r?`n") |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and -not $_.StartsWith("#") }
+        )
+        if ($authorizedKeys.Count -gt 0) { $keySource = $ghKeysUrl }
+    } catch {
+        Write-Warning "Failed to fetch SSH keys from ${ghKeysUrl}: $_"
+    }
 }
 
 if ($authorizedKeys.Count -eq 0) {
-    Write-Warning "No SSH public keys found in '$AuthorizedKeysFile'. Copy authorized_keys.example.txt to authorized_keys.txt and add your public key(s) to enable passwordless SSH."
+    Write-Warning "No SSH public keys found (checked local authorized_keys.txt and GitHub user '$GitHubUser'). Skipping passwordless SSH setup."
 } else {
     $adminKeyFile = "C:\ProgramData\ssh\administrators_authorized_keys"
     $adminKeyDir = Split-Path $adminKeyFile
@@ -107,7 +139,7 @@ if ($authorizedKeys.Count -eq 0) {
             $existingUser += $key
         }
     }
-    Write-Host "Installed $($authorizedKeys.Count) SSH public key(s) from authorized_keys.txt." -ForegroundColor Green
+    Write-Host "Installed $($authorizedKeys.Count) SSH public key(s) from $keySource." -ForegroundColor Green
 }
 
 # 5. Create ServerTasks folder & install Python + Git + Tailscale via winget

@@ -1,9 +1,15 @@
 # Read-only health check for agy-server-kit deployment
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File .\Verify-Server.ps1
+# Local usage : powershell -NoProfile -ExecutionPolicy Bypass -File .\Verify-Server.ps1
+# Remote usage: irm https://raw.githubusercontent.com/Northengineer/agy-server-kit/main/Verify-Server.ps1 | iex
+param(
+    [string]$GitHubUser = $(if ($env:AGY_GITHUB_USER) { $env:AGY_GITHUB_USER } else { "Northengineer" })
+)
+
 $ErrorActionPreference = "Continue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $WorkDir = "C:\ServerTasks"
-$AuthorizedKeysFile = Join-Path $PSScriptRoot "authorized_keys.txt"
+$AuthorizedKeysFile = if ($PSScriptRoot) { Join-Path $PSScriptRoot "authorized_keys.txt" } else { $null }
 $TaskName = "AgyRemoteControlDelayed"
 $AgyCfgPath = "$env:USERPROFILE\.gemini\antigravity-cli\settings.json"
 
@@ -86,15 +92,25 @@ if ($fwRule -and $fwRule.Enabled -eq "True") {
 
 # 4. SSH Authorized Keys
 $expectedKeys = @()
-if (Test-Path $AuthorizedKeysFile) {
+if ($AuthorizedKeysFile -and (Test-Path $AuthorizedKeysFile)) {
     $expectedKeys = @(
         Get-Content $AuthorizedKeysFile -Encoding UTF8 -ErrorAction SilentlyContinue |
         ForEach-Object { $_.Trim() } |
         Where-Object { $_ -and -not $_.StartsWith("#") }
     )
 }
+if ($expectedKeys.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($GitHubUser)) {
+    try {
+        $rawKeys = Invoke-RestMethod -Uri "https://github.com/$GitHubUser.keys" -UseBasicParsing -ErrorAction Stop
+        $expectedKeys = @(
+            ($rawKeys -split "`r?`n") |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and -not $_.StartsWith("#") }
+        )
+    } catch { }
+}
 if ($expectedKeys.Count -eq 0) {
-    Add-CheckResult "SSH Authorized Keys" "WARN" "No keys in $AuthorizedKeysFile to verify against"
+    Add-CheckResult "SSH Authorized Keys" "WARN" "No reference keys available (local file missing & GitHub fetch unavailable)"
 } else {
     $userKeyFile = "$env:USERPROFILE\.ssh\authorized_keys"
     $adminKeyFile = "C:\ProgramData\ssh\administrators_authorized_keys"
