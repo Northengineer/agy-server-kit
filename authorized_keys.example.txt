@@ -1,0 +1,3 @@
+# 複製此檔案為 authorized_keys.txt，並貼上允許免密登入的主控端 SSH 公鑰（每行一組）
+# 取得主控端公鑰方式（PowerShell）：Get-Content ~/.ssh/id_ed25519.pub
+# ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIYourPublicKeyHere user@CONTROLLER-PC

@@ -1,0 +1,8 @@
+# 個人主控端公鑰清單（由 authorized_keys.example.txt 複製建立）
+authorized_keys.txt
+
+# 暫存與系統檔案
+*.log
+*.bak
+Thumbs.db
+.DS_Store
