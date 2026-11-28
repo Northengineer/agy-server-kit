@@ -51,7 +51,7 @@ if (-not [string]::IsNullOrWhiteSpace($newName)) {
 }
 
 # 1. Power Management: Never sleep on AC, Do nothing on lid close
-Write-Step "1/8 Configuring power settings (never sleep on AC, ignore lid close)..."
+Write-Step "1/9 Configuring power settings (never sleep on AC, ignore lid close)..."
 powercfg /change standby-timeout-ac 0 | Out-Null
 powercfg /change hibernate-timeout-ac 0 | Out-Null
 powercfg /setacvalueindex SCHEME_CURRENT 4f971e89-eebd-4455-a8de-9e59040e7347 5ca83367-6e45-459f-a27b-476b1d01c936 0 | Out-Null
@@ -59,7 +59,7 @@ powercfg /setactive SCHEME_CURRENT | Out-Null
 Write-Host "Power settings updated." -ForegroundColor Green
 
 # 2. Network Profile -> Private
-Write-Step "2/8 Setting active network profiles to Private..."
+Write-Step "2/9 Setting active network profiles to Private..."
 Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq "Public" } | ForEach-Object {
     try {
         Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private
@@ -70,7 +70,7 @@ Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq "Public" } | Fo
 }
 
 # 3. Install & Start OpenSSH Server + Firewall
-Write-Step "3/8 Installing and enabling OpenSSH Server..."
+Write-Step "3/9 Installing and enabling OpenSSH Server..."
 $sshCap = Get-WindowsCapability -Online | Where-Object Name -like 'OpenSSH.Server*'
 if ($sshCap -and $sshCap.State -ne 'Installed') {
     Add-WindowsCapability -Online -Name $sshCap.Name | Out-Null
@@ -86,7 +86,7 @@ if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction Silentl
 Write-Host "OpenSSH Server is running on port 22." -ForegroundColor Green
 
 # 4. Add Controller SSH Public Keys (local authorized_keys.txt first, fallback to GitHub .keys)
-Write-Step "4/8 Configuring passwordless SSH keys..."
+Write-Step "4/9 Configuring passwordless SSH keys..."
 $authorizedKeys = @()
 $keySource = ""
 if ($AuthorizedKeysFile -and (Test-Path $AuthorizedKeysFile)) {
@@ -143,7 +143,7 @@ if ($authorizedKeys.Count -eq 0) {
 }
 
 # 5. Create ServerTasks folder & install Python + Git + Tailscale via winget
-Write-Step "5/8 Creating $WorkDir and installing Python, Git, Tailscale..."
+Write-Step "5/9 Creating $WorkDir and installing Python, Git, Tailscale..."
 if (!(Test-Path $WorkDir)) {
     New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
 }
@@ -173,7 +173,7 @@ if (Get-Command winget -ErrorAction SilentlyContinue) {
 }
 
 # 6. Install AGY CLI, refresh PATH, verify version, and configure settings.json
-Write-Step "6/8 Installing Antigravity CLI (agy) and configuring permissions..."
+Write-Step "6/9 Installing Antigravity CLI (agy) and configuring permissions..."
 Refresh-EnvPath
 if (-not (Get-Command agy -ErrorAction SilentlyContinue)) {
     try {
@@ -217,7 +217,7 @@ $agyCfg | ConvertTo-Json -Depth 10 | Set-Content $agyCfgPath -Encoding UTF8
 Write-Host "agy settings updated (always-proceed + trustedWorkspaces)." -ForegroundColor Green
 
 # 7. Register delayed Logon task for agy remote-control (avoids early-boot credential/network failure)
-Write-Step "7/8 Registering delayed logon task for agy remote-control..."
+Write-Step "7/9 Registering delayed logon task for agy remote-control..."
 $agyBin = if ($agyExe) { $agyExe } else { "$env:LOCALAPPDATA\agy\bin\agy.exe" }
 $taskName = "AgyRemoteControlDelayed"
 $action = New-ScheduledTaskAction -Execute $agyBin -Argument "remote-control start"
@@ -232,8 +232,49 @@ try {
     Write-Warning "Could not register '$taskName': $_"
 }
 
-# 8. Copy SSH connection summary to clipboard & prompt for reboot if renamed
-Write-Step "8/8 Summary & Clipboard..."
+# 8. Optional: Configure Windows Auto-Logon after power loss / reboot via Microsoft Sysinternals Autologon
+Write-Step "8/9 Configuring optional Windows auto-logon (for unattended reboot recovery)..."
+$winlogonReg = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+$currentAutoLogon = (Get-ItemProperty -Path $winlogonReg -Name "AutoAdminLogon" -ErrorAction SilentlyContinue).AutoAdminLogon
+if ($currentAutoLogon -eq "1") {
+    Write-Host "Windows auto-logon is already enabled." -ForegroundColor Green
+} else {
+    $ansAuto = Read-Host "Enable Windows auto-logon after reboot/power-loss (uses encrypted Sysinternals Autologon)? (Y/N)"
+    if ($ansAuto -match '^[Yy]') {
+        try {
+            # Ensure Windows 10/11 PasswordLess (Windows Hello PIN) does not block Winlogon auto-logon
+            $pwdLessReg = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device"
+            if (Test-Path $pwdLessReg) {
+                Set-ItemProperty -Path $pwdLessReg -Name "DevicePasswordLessBuildVersion" -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            }
+
+            $toolsDir = Join-Path $WorkDir "tools"
+            if (!(Test-Path $toolsDir)) { New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null }
+            $autologonExe = Join-Path $toolsDir "Autologon64.exe"
+            if (!(Test-Path $autologonExe)) {
+                Write-Host "Downloading Microsoft Sysinternals Autologon64.exe..."
+                Invoke-WebRequest -Uri "https://live.sysinternals.com/Autologon64.exe" -OutFile $autologonExe -UseBasicParsing -ErrorAction Stop
+            }
+
+            Write-Host "Launching Sysinternals Autologon (enter your Windows password and click 'Enable'; password is stored encrypted in LSA Secret)..." -ForegroundColor Cyan
+            Start-Process -FilePath $autologonExe -ArgumentList "/accepteula" -Wait
+
+            $afterAutoLogon = (Get-ItemProperty -Path $winlogonReg -Name "AutoAdminLogon" -ErrorAction SilentlyContinue).AutoAdminLogon
+            if ($afterAutoLogon -eq "1") {
+                Write-Host "Windows auto-logon enabled (encrypted in LSA Secret)." -ForegroundColor Green
+            } else {
+                Write-Warning "Auto-logon was not enabled (window closed without clicking Enable)."
+            }
+        } catch {
+            Write-Warning "Could not configure auto-logon automatically: $_"
+        }
+    } else {
+        Write-Host "Skipped Windows auto-logon." -ForegroundColor Yellow
+    }
+}
+
+# 9. Copy SSH connection summary to clipboard & prompt for reboot if renamed
+Write-Step "9/9 Summary & Clipboard..."
 $virtualAliasPattern = '^(vEthernet|WSL|Hyper-V|Tailscale|ZeroTier|Docker|Loopback|Bluetooth|Npcap)'
 $allIPs = @(
     Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |

@@ -194,6 +194,16 @@ if (-not $task) {
     Add-CheckResult "Scheduled Task" "PASS" "Task '$TaskName' ($($task.State))"
 }
 
+# 8. Windows Auto-Logon (unattended reboot recovery)
+$winlogonReg = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+$autoLogonVal = (Get-ItemProperty -Path $winlogonReg -Name "AutoAdminLogon" -ErrorAction SilentlyContinue).AutoAdminLogon
+$defaultUserVal = (Get-ItemProperty -Path $winlogonReg -Name "DefaultUserName" -ErrorAction SilentlyContinue).DefaultUserName
+if ($autoLogonVal -eq "1" -and -not [string]::IsNullOrWhiteSpace($defaultUserVal)) {
+    Add-CheckResult "Auto-Logon (Reboot)" "PASS" "Enabled for user '$defaultUserVal'"
+} else {
+    Add-CheckResult "Auto-Logon (Reboot)" "WARN" "Disabled (after power loss/reboot, AtLogOn tasks wait for manual sign-in)"
+}
+
 # Output Report
 Write-Host "`n==================== agy-server-kit Verification ====================" -ForegroundColor Cyan
 foreach ($r in $results) {

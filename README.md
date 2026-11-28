@@ -41,6 +41,7 @@ irm https://raw.githubusercontent.com/Northengineer/agy-server-kit/main/Verify-S
 - **工作目錄與環境**：建立 `C:\ServerTasks` 並透過 `winget` 安裝 **Python 3.12（避開 WindowsApps stub）、Git、Tailscale**。
 - **AGY CLI**：自動安裝 `agy`、刷新 `PATH` 並驗證 `agy --version`，寫入 `"toolPermission": "always-proceed"` 並將 `C:\ServerTasks` 加入 `trustedWorkspaces`。
 - **防搶跑開機自啟**：註冊登入後 **延遲 30 秒** 啟動 `agy remote-control start` 的排程工作（`AgyRemoteControlDelayed`）。
+- **斷電重開自動登入（選用）**：詢問是否啟用 Windows 自動登入；選擇啟用時自動解除 Windows Hello 限制並下載執行微軟官方 Sysinternals `Autologon64.exe`，由使用者於官方視窗輸入密碼並以 LSA Secret 加密保存（不在 Registry 留明文），確保斷電重開後自動進桌面觸發排程。
 - **自動複製 SSH 指令**：優先選取具備預設閘道的實體網卡 IPv4（排除 WSL／Hyper-V／Tailscale 等虛擬介面），並將 `ssh 使用者@IP` 複製到剪貼簿。
 
 ## 最後手動步驟（約 30 秒）
